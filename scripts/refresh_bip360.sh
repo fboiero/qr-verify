@@ -12,4 +12,5 @@ git -C "$TMP" checkout -q FETCH_HEAD
 DEST="$(cd "$(dirname "$0")/.." && pwd)/third_party/bip-0360"
 cp "$TMP"/bip-0360/ref-impl/common/tests/data/*.json "$DEST"/
 cp "$TMP"/bip-0360/ref-impl/python/p2mr.py "$DEST"/p2mr_ref.py
-echo "Vendored bip-0360 at $COMMIT into $DEST; update README.md and conformance.py commit pins."
+git -C "$TMP" rev-parse HEAD > "$DEST"/COMMIT
+echo "Vendored bip-0360 at $COMMIT into $DEST; update the commit in README.md and third_party/bip-0360/README.md."

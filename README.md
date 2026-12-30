@@ -1,7 +1,7 @@
-# bitcoin-pq: QR-Verify and QR-Audit
+# QR-Verify and QR-Audit
 
-Open tooling for Bitcoin's post-quantum transition, developed at UTN-FRVM. MIT licensed
-(this directory only; the rest of MIESC stays AGPL-3.0).
+Open tooling for Bitcoin's post-quantum transition, developed at UTN-FRVM. MIT licensed.
+Vendored BIP-360 material in `third_party/` keeps its own BSD-3-Clause license.
 
 | Tool | What it does | Status |
 |---|---|---|
@@ -39,7 +39,11 @@ test_finding_empty_leaf_script_valid_under_spec_but_refused_by_reference` builds
 such a spend). Construction and validation therefore disagree on which trees exist. This is
 not a consensus bug, but the BIP should either allow empty leaves in its reference code or
 state that wallets must never create them, since such a leaf is anyone-can-spend once the
-tree is known. To be reported to the BIP authors.
+tree is known.
+
+Status: the reference code accepts empty leaf scripts since bitcoin/bips #2387 (merged
+16 December 2026). bitcoin/bips #2420 proposes specification text, spend vectors and
+detection for them. The table above is for `c1adae92`, before that change.
 
 ## Scope and limits
 
@@ -65,7 +69,6 @@ value. Nothing leaves the machine.
 ## Running
 
 ```bash
-cd bitcoin-pq
 python -m pytest tests            # 35 tests, under a second
 python -m qrverify.conformance    # full run, about 20 s
 scripts/refresh_bip360.sh <commit>  # re-vendor the BIP-360 material at another commit

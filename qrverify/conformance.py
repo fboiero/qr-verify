@@ -19,7 +19,7 @@ Checks, each reported separately:
                         m = 129 and non-multiple lengths fail.
 
 Usage:
-    python -m qrverify.conformance            # from bitcoin-pq/
+    python -m qrverify.conformance            # from the repository root
     python -m qrverify.conformance --out results.json --seed 1 --trees 500
 """
 
@@ -254,7 +254,7 @@ def run(seed: int = 1, trees: int = 300) -> dict:
     construction = json.loads((VECTORS / "p2mr_construction.json").read_text())
     ref = _load_ref()
     return {
-        "bip360_commit": "c1adae92e056679a24d0849d46a9909e5f3cbf93",
+        "bip360_commit": (VECTORS / "COMMIT").read_text().strip(),
         "spending_vectors": check_spending(spending),
         "invalid_spend_vectors": check_invalid(spending),
         "construction_vectors": check_construction(construction),
