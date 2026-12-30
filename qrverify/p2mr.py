@@ -3,8 +3,9 @@
 Written from the "Script Validation" section of BIP-360 v0.13.0 and from BIP-341/342 for the
 signature message, independently of the BIP's Python reference implementation. It validates
 the P2MR commitment layer completely (witness shape, annex, control block, Merkle root) and
-executes a tapscript subset: data pushes, OP_0..OP_16, OP_CHECKSIG with 32-byte BIP-340 keys,
-OP_RETURN, OP_SUCCESSx and future leaf versions. Any other opcode raises Unsupported rather
+executes a tapscript subset: data pushes, OP_0..OP_16, OP_CHECKSIG and OP_CHECKSIGADD with
+32-byte BIP-340 keys, OP_NUMEQUAL, OP_RETURN, OP_SUCCESSx and future leaf versions, under the
+BIP-342 resource limits (element size, stack size, signature opcode budget). Any other opcode raises Unsupported rather
 than guessing, so a "valid" verdict is never produced for code it does not model.
 
 Error strings match the ``expected.error`` values of the BIP-360 spending test vectors.
@@ -28,7 +29,10 @@ VALID_HASH_TYPES = {0x00, 0x01, 0x02, 0x03, 0x81, 0x82, 0x83}
 
 OP_0, OP_PUSHDATA1, OP_PUSHDATA2, OP_PUSHDATA4 = 0x00, 0x4C, 0x4D, 0x4E
 OP_1NEGATE, OP_1, OP_16 = 0x4F, 0x51, 0x60
-OP_RETURN, OP_CHECKSIG = 0x6A, 0xAC
+OP_RETURN, OP_NUMEQUAL, OP_CHECKSIG, OP_CHECKSIGADD = 0x6A, 0x9C, 0xAC, 0xBA
+# BIP-342 resource limits.
+MAX_ELEMENT_SIZE, MAX_STACK_SIZE = 520, 1000
+SIGOP_COST, SIGOP_BUDGET_BASE = 50, 50
 # BIP-342 OP_SUCCESSx opcodes.
 OP_SUCCESS = (
     {80, 98, 126, 127, 128, 129, 131, 132, 133, 134, 137, 138, 141, 142}
@@ -148,8 +152,46 @@ def _cast_to_bool(v: bytes) -> bool:
     return False
 
 
-def execute_tapscript(script: bytes, stack: List[bytes], sighash) -> None:
-    """Run ``script`` on ``stack``; raise ValidationError on failure. ``sighash(ht)`` → msg."""
+def _script_num(v: bytes) -> int:
+    if len(v) > 4 or (v and v[-1] & 0x7F == 0 and (len(v) == 1 or not v[-2] & 0x80)):
+        raise ValidationError("invalid script number")
+    n = int.from_bytes(v, "little")
+    return n if not v or not v[-1] & 0x80 else -(n & ~(0x80 << (8 * (len(v) - 1))))
+
+
+def _encode_num(n: int) -> bytes:
+    if n == 0:
+        return b""
+    out = bytearray(abs(n).to_bytes((abs(n).bit_length() + 7) // 8, "little"))
+    if out[-1] & 0x80:
+        out.append(0x80 if n < 0 else 0)
+    elif n < 0:
+        out[-1] |= 0x80
+    return bytes(out)
+
+
+def _check_signature(pubkey: bytes, sig: bytes, sighash) -> None:
+    """BIP-342 rules for a non-empty signature; raises unless it passes."""
+    if len(pubkey) != 32:  # unknown public key type: succeeds
+        return
+    if len(sig) == 64:
+        hash_type = SIGHASH_DEFAULT
+    elif len(sig) == 65:
+        hash_type = sig[64]
+        if hash_type == SIGHASH_DEFAULT:
+            raise ValidationError("invalid hash type")
+    else:
+        raise ValidationError("invalid signature size")
+    msg = tagged_hash("TapSighash", sighash(hash_type))
+    if not bip340.verify(msg, pubkey, sig[:64]):
+        raise ValidationError("invalid signature")
+
+
+def execute_tapscript(
+    script: bytes, stack: List[bytes], sighash, budget: Optional[int] = None
+) -> None:
+    """Run ``script`` on ``stack``; raise ValidationError on failure. ``sighash(ht)`` → msg.
+    ``budget`` is the BIP-342 signature opcode budget; None leaves it unchecked."""
     # BIP-342: any OP_SUCCESSx anywhere (scanning past pushes) makes the script succeed.
     i = 0
     while i < len(script):
@@ -166,8 +208,14 @@ def execute_tapscript(script: bytes, stack: List[bytes], sighash) -> None:
         elif op == OP_PUSHDATA4:
             i += 4 + int.from_bytes(script[i : i + 4], "little")
     stack = list(stack)
+    if len(stack) > MAX_STACK_SIZE:
+        raise ValidationError("stack size limit exceeded")
+    if any(len(e) > MAX_ELEMENT_SIZE for e in stack):
+        raise ValidationError("element size limit exceeded")
     for op, data in _parse_script(script):
         if data is not None:
+            if len(data) > MAX_ELEMENT_SIZE:
+                raise ValidationError("element size limit exceeded")
             stack.append(data)
         elif op == OP_0:
             stack.append(b"")
@@ -177,32 +225,31 @@ def execute_tapscript(script: bytes, stack: List[bytes], sighash) -> None:
             stack.append(bytes([op - OP_1 + 1]))
         elif op == OP_RETURN:
             raise ValidationError("OP_RETURN executed")
-        elif op == OP_CHECKSIG:
-            if len(stack) < 2:
+        elif op in (OP_CHECKSIG, OP_CHECKSIGADD):
+            add = op == OP_CHECKSIGADD
+            if len(stack) < (3 if add else 2):
                 raise ValidationError("missing signature")
-            pubkey, sig = stack.pop(), stack.pop()
+            pubkey = stack.pop()
+            n = _script_num(stack.pop()) if add else 0
+            sig = stack.pop()
             if len(pubkey) == 0:
                 raise ValidationError("empty public key")
-            if len(sig) == 0:
-                stack.append(b"")
-                continue
-            if len(pubkey) != 32:  # unknown public key type: succeeds for non-empty sig
-                stack.append(b"\x01")
-                continue
-            if len(sig) == 64:
-                hash_type = SIGHASH_DEFAULT
-            elif len(sig) == 65:
-                hash_type = sig[64]
-                if hash_type == SIGHASH_DEFAULT:
-                    raise ValidationError("invalid hash type")
-            else:
-                raise ValidationError("invalid signature size")
-            msg = tagged_hash("TapSighash", sighash(hash_type))
-            if not bip340.verify(msg, pubkey, sig[:64]):
-                raise ValidationError("invalid signature")
-            stack.append(b"\x01")
+            if sig:
+                if budget is not None:
+                    budget -= SIGOP_COST
+                    if budget < 0:
+                        raise ValidationError("signature opcode budget exceeded")
+                _check_signature(pubkey, sig, sighash)
+            stack.append(_encode_num(n + (1 if sig else 0)))
+        elif op == OP_NUMEQUAL:
+            if len(stack) < 2:
+                raise ValidationError("not enough stack elements")
+            y, x = _script_num(stack.pop()), _script_num(stack.pop())
+            stack.append(_encode_num(int(x == y)))
         else:
             raise Unsupported(f"opcode 0x{op:02x} is outside the modelled tapscript subset")
+        if len(stack) > MAX_STACK_SIZE:
+            raise ValidationError("stack size limit exceeded")
     if len(stack) != 1:
         raise ValidationError("stack size must be exactly one after execution")
     if not _cast_to_bool(stack[0]):
@@ -268,6 +315,7 @@ def validate_input(tx: Tx, index: int, prevouts: Sequence[Prevout]) -> SpendInfo
         info.script,
         initial_stack,
         lambda ht: signature_message(tx, index, prevouts, ht, info.leaf_hash, info.annex),
+        SIGOP_BUDGET_BASE + len(compact_size(len(witness))) + sum(len(ser_bytes(e)) for e in witness),
     )
     return info
 

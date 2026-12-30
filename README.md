@@ -48,8 +48,9 @@ detection for them. The table above is for `c1adae92`, before that change.
 ## Scope and limits
 
 `qrverify` models the P2MR commitment layer completely and a tapscript subset: data pushes,
-`OP_0`..`OP_16`, `OP_CHECKSIG` with 32-byte BIP-340 keys, `OP_RETURN`, `OP_SUCCESSx` and
-future leaf versions. Any other opcode raises `Unsupported` instead of guessing. The BIP-340
+`OP_0`..`OP_16`, `OP_CHECKSIG` and `OP_CHECKSIGADD` with 32-byte BIP-340 keys, `OP_NUMEQUAL`,
+`OP_RETURN`, `OP_SUCCESSx` and future leaf versions, under the BIP-342 limits on element size,
+stack size and signature opcodes. Any other opcode raises `Unsupported` instead of guessing. The BIP-340
 code is verification-only and not constant time. Post-quantum signature opcodes are not yet
 modelled; they are the next step, once the signature proposals expected by 31 January 2027 are
 published.
@@ -69,7 +70,8 @@ value. Nothing leaves the machine.
 ## Running
 
 ```bash
-python -m pytest tests            # 36 tests, under a second
+python -m pytest tests            # 39 tests, under a second
 python -m qrverify.conformance    # full run, about 20 s
+python -m qrverify.assets pq_script_assets.json  # P2MR entries of the Hashcover Core vectors
 scripts/refresh_bip360.sh <commit>  # re-vendor the BIP-360 material at another commit
 ```

@@ -126,3 +126,36 @@ def test_empty_leaf_script_accepts_only_one_true_element():
     ):
         with pytest.raises(p2mr.ValidationError, match=f"^{error}$"):
             run(stack)
+
+
+def test_element_and_stack_size_limits():
+    p2mr.execute_tapscript(b"", [b"\x01" * 520], None)
+    with pytest.raises(p2mr.ValidationError, match="element size limit"):
+        p2mr.execute_tapscript(b"", [b"\x01" * 521], None)
+    with pytest.raises(p2mr.ValidationError, match="element size limit"):
+        p2mr.execute_tapscript(b"\x4d\x09\x02" + b"\x01" * 521, [], None)
+    with pytest.raises(p2mr.ValidationError, match="stack size limit"):
+        p2mr.execute_tapscript(b"\x51", [b"\x01"] * 1000, None)
+    with pytest.raises(p2mr.ValidationError, match="exactly one"):
+        p2mr.execute_tapscript(b"\x51", [b"\x01"] * 999, None)
+
+
+def test_signature_opcode_budget_is_charged_only_for_non_empty_signatures():
+    unknown_key = b"\x01\x02\xac"  # push a 1-byte key (unknown type), OP_CHECKSIG
+    p2mr.execute_tapscript(unknown_key, [b"\x01"], None, budget=50)
+    with pytest.raises(p2mr.ValidationError, match="budget"):
+        p2mr.execute_tapscript(unknown_key, [b"\x01"], None, budget=49)
+    with pytest.raises(p2mr.ValidationError, match="evaluated to false"):
+        p2mr.execute_tapscript(unknown_key, [b""], None, budget=0)
+
+
+def test_checksigadd_and_script_numbers():
+    two_of_two = b"\x01\x02\xac" + b"\x01\x02\xba" + b"\x52\x9c"
+    p2mr.execute_tapscript(two_of_two, [b"\x01", b"\x01"], None)
+    with pytest.raises(p2mr.ValidationError, match="evaluated to false"):
+        p2mr.execute_tapscript(two_of_two, [b"", b"\x01"], None)
+    for n in (0, 1, 127, 128, 255, 256, -1, -127, -128, -255, 2**31 - 1):
+        assert p2mr._script_num(p2mr._encode_num(n)) == n
+    for bad in (b"\x00", b"\x80", b"\x01\x00", b"\x01" * 5):
+        with pytest.raises(p2mr.ValidationError, match="script number"):
+            p2mr._script_num(bad)
