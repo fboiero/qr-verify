@@ -204,7 +204,7 @@ def execute_tapscript(script: bytes, stack: List[bytes], sighash) -> None:
         else:
             raise Unsupported(f"opcode 0x{op:02x} is outside the modelled tapscript subset")
     if len(stack) != 1:
-        raise ValidationError("stack not clean")
+        raise ValidationError("stack size must be exactly one after execution")
     if not _cast_to_bool(stack[0]):
         raise ValidationError("script evaluated to false")
 

@@ -69,7 +69,7 @@ value. Nothing leaves the machine.
 ## Running
 
 ```bash
-python -m pytest tests            # 35 tests, under a second
+python -m pytest tests            # 36 tests, under a second
 python -m qrverify.conformance    # full run, about 20 s
 scripts/refresh_bip360.sh <commit>  # re-vendor the BIP-360 material at another commit
 ```

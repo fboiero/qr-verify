@@ -197,12 +197,19 @@ def check_mutations(spending: dict) -> dict:
             for u in group["given"]["utxosSpent"]
         ]
         base = Tx.parse(raw)
+        # An initial stack is only bound by a signature when the vector has one: an empty
+        # leaf script, for instance, accepts any single true element.
+        signed_inputs = {
+            inp["given"]["txinIndex"]
+            for inp in group["inputSpending"]
+            if inp["intermediary"].get("sigMsg") is not None
+        }
         for idx, txin in enumerate(base.vin):
             if not p2mr.is_p2mr(prevouts[idx][1]):
                 continue
             info = p2mr.validate_input(base, idx, prevouts)
             n_tail = 3 if info.annex is not None else 2
-            signed = info.leaf_version == p2mr.TAPSCRIPT_LEAF_VERSION and len(txin.witness) > n_tail
+            signed = idx in signed_inputs
             for e, elem in enumerate(txin.witness):
                 is_annex = info.annex is not None and e == len(txin.witness) - 1
                 is_stack = e < len(txin.witness) - n_tail

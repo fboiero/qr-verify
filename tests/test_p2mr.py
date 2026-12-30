@@ -106,3 +106,23 @@ def test_future_leaf_version_succeeds_without_execution():
 def test_unmodelled_opcode_is_reported_not_guessed():
     with pytest.raises(p2mr.Unsupported):
         p2mr.execute_tapscript(b"\x76", [b"\x01"], lambda ht: b"")  # OP_DUP
+
+
+def test_empty_leaf_script_accepts_only_one_true_element():
+    """Same cases and error strings as the empty-leaf vectors of bitcoin/bips #2420."""
+
+    def run(stack):
+        p2mr.execute_tapscript(b"", stack, None)
+
+    for bit in range(1, 8):  # every flip of 0x01 that keeps it true
+        run([bytes([0x01 ^ (1 << bit)])])
+    run([b"\x01"])
+    for stack, error in (
+        ([], "stack size must be exactly one after execution"),
+        ([b"\x01", b"\x01"], "stack size must be exactly one after execution"),
+        ([b""], "script evaluated to false"),
+        ([b"\x00"], "script evaluated to false"),
+        ([b"\x80"], "script evaluated to false"),
+    ):
+        with pytest.raises(p2mr.ValidationError, match=f"^{error}$"):
+            run(stack)
