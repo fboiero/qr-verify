@@ -1,16 +1,17 @@
 """Executable specification of Waystone P2MR spends, with a Wayscript subset.
 
-Written from the text of two drafts published on 30 December 2026:
+Written from the text of three drafts published on 30 December 2026:
 
 - BIP Waystone, https://github.com/BitcoinWaystone/bips/pull/2 (e656aaba)
-- BIP Wayscript, https://github.com/BitcoinWaystone/bips/pull/1 (411ae094)
+- BIP Wayscript, https://github.com/BitcoinWaystone/bips/pull/1 (4e627caf)
+- BIP Schnorr Signatures for secp521r1, https://github.com/BitcoinWaystone/bips/pull/3 (32ad5511)
 
 The P2MR layer is complete: witness shape, annex, control block, Merkle root and undefined leaf
 versions. For leaf version 0xc2 it implements the signature message, the signature operation
-budget, the key type rules, the large-element rule and a subset of opcodes. secp256k1
-signatures are verified. A check that would need a secp521r1 or SHRINCS verification raises
-Unsupported once every other rule has passed, and so does any opcode outside the subset, so a
-"valid" verdict is never a guess.
+budget, the key type rules, the large-element rule and a subset of opcodes. secp256k1 and
+secp521r1 signatures and their hybrid are verified. A check that would need a SHRINCS
+verification raises Unsupported once every other rule has passed, and so does any opcode outside
+the subset, so a "valid" verdict is never a guess.
 
 The drafts do not define error names. The ones here are descriptive and not normative.
 """
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 from typing import List, Optional, Sequence
 
-from . import bip340
+from . import bip340, schnorr521
 from .p2mr import (
     ANNEX_TAG,
     MAX_PATH_NODES,
@@ -142,14 +143,19 @@ class _Context:
             raise ValidationError("SIGHASH_SINGLE without matching output")
         if len(body) < fixed or (len(body) > fixed and SHRINCS not in components):
             raise ValidationError("invalid signature size")
-        if SECP256K1 in components:  # always the first component
-            msg = signature_message(
-                self.tx, self.index, self.prevouts, hash_type, self.leaf_hash, self.merkle_path, pubkey
-            )
-            if not bip340.verify(tagged_hash("TapSighash", msg), key_data[:32], body[:64]):
+        msg = signature_message(
+            self.tx, self.index, self.prevouts, hash_type, self.leaf_hash, self.merkle_path, pubkey
+        )
+        m = tagged_hash("TapSighash", msg)
+        for c in components:
+            if c == SHRINCS:
+                raise Unsupported("SHRINCS verification is not modelled")
+            pk, key_data = key_data[: KEY_SIZE[c]], key_data[KEY_SIZE[c] :]
+            sig_c, body = body[: SIG_SIZE[c]], body[SIG_SIZE[c] :]
+            ok = bip340.verify(m, pk, sig_c) if c == SECP256K1 else schnorr521.verify(pk, m, sig_c)
+            if not ok:
                 raise ValidationError("invalid signature")
-        if components != [SECP256K1]:
-            raise Unsupported("secp521r1 and SHRINCS verification are not modelled")
+            m = tagged_hash("TapCombine", m + sig_c)
 
 
 def _has_op_success(script: bytes) -> bool:

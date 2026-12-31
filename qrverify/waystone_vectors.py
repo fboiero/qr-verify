@@ -19,12 +19,13 @@ import struct
 import sys
 from pathlib import Path
 
-from . import bip340, waystone
+from . import bip340, schnorr521, waystone
 from .tx import Tx
 
 DRAFTS = {
     "waystone": "https://github.com/BitcoinWaystone/bips/pull/2 at e656aaba",
-    "wayscript": "https://github.com/BitcoinWaystone/bips/pull/1 at 411ae094",
+    "wayscript": "https://github.com/BitcoinWaystone/bips/pull/1 at 4e627caf",
+    "secp521r1": "https://github.com/BitcoinWaystone/bips/pull/3 at 32ad5511",
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -86,6 +87,47 @@ def sign(d: int, msg: bytes) -> bytes:
     k, rx = _pub(k)
     e = int.from_bytes(tagged_hash("BIP0340/challenge", rx + px + msg), "big") % bip340.N
     return rx + ((k + e * d) % bip340.N).to_bytes(32, "big")
+
+
+def _affine521(d: int):
+    x, y, z = schnorr521.multiply(schnorr521.G, d)
+    i = pow(z, -1, schnorr521.P)
+    return x * i * i % schnorr521.P, y * i * i * i % schnorr521.P
+
+
+def pub521(d: int) -> bytes:
+    x, y = _affine521(d)
+    return bytes([8 + 2 * (y & 1) + (x >> 520)]) + x.to_bytes(66, "big")[1:]
+
+
+def key521(name: str):
+    """A public secp521r1 test key, derived like the ones above. Never use it for funds."""
+    d = int.from_bytes(hashlib.sha512(b"qr-verify waystone test key " + name.encode()).digest(), "big")
+    return d, pub521(d)
+
+
+def _xsha256(tag: str, x: bytes, size: int) -> bytes:
+    z = len(x).to_bytes(4, "big") + x
+    return b"".join(tagged_hash(tag, z + i.to_bytes(4, "big")) for i in range(size // 32 + 1))[:size]
+
+
+def sign521(d: int, msg: bytes, aux: bytes = bytes(32)) -> bytes:
+    """Default signing of the secp521r1 draft, with 32 zero bytes of auxiliary randomness."""
+    pk = pub521(d)
+    mask = _xsha256("secp521r1-schnorr/aux", aux + pk, 66)
+    t = bytes(a ^ b for a, b in zip(d.to_bytes(66, "big"), mask))
+    k = int.from_bytes(_xsha256("secp521r1-schnorr/nonce", t + pk + msg, 66), "big") % 2**521
+    assert 0 < k < schnorr521.N
+    r = pub521(k)
+    e = int.from_bytes(tagged_hash("secp521r1-schnorr/challenge", r + pk + msg), "big")
+    s = (k + e * d) % schnorr521.N
+    return bytes([r[0] + 16 + 4 * (s >> 520)]) + r[1:] + s.to_bytes(66, "big")[1:]
+
+
+def sign_hybrid(d1: int, d2: int, m: bytes) -> bytes:
+    """Component signatures for key type 0x03: the second one commits to the first."""
+    first = sign(d1, m)
+    return first + sign521(d2, tagged_hash("TapCombine", m + first))
 
 
 def _sha(*parts: bytes) -> bytes:
@@ -482,6 +524,94 @@ def build() -> list:
     exact, s, n, msg = budget_left(k + 1, b"\x50" + bytes(-left - 2))
     assert exact == 0, exact
     emit("budget_exact_with_annex", s, n, None, "an annex adds the missing units and leaves 0", msg)
+
+    # --- secp521r1 signatures and the 0x03 hybrid ---------------------------------------------
+    q, qx = key521("a")
+    q2, qx2 = key521("b")
+
+    def custom(pubkey, make, name, error, why, ht=0x01, **kw):
+        """One OP_CHECKSIG of ``pubkey``; ``make`` returns the signature body for the sighash."""
+        lf = (W, push(pubkey) + b"\xac")
+        s = Spend(**kw)
+        n = s.add(p2mr_output_script(lf), [b"", lf[1], bytes([W])])
+        msg = s.message(n, ht, lf, b"", pubkey)
+        s.ins[n]["witness"][0] = make(tagged_hash("TapSighash", msg)) + bytes([ht])
+        emit(name, s, n, error, why, None if error else msg)
+
+    bad = "invalid signature"
+    k521, k03 = b"\x02" + qx, b"\x03" + px + qx
+    for ht in (0x01, 0x83):
+        custom(k521, lambda m: sign521(q, m), f"secp521r1_hash_type_{ht:02x}", None, "standalone secp521r1", ht)
+        custom(k03, lambda m: sign_hybrid(d, q, m), f"hybrid_03_hash_type_{ht:02x}", None,
+               "secp256k1 and secp521r1 in component order", ht)
+    custom(k521, lambda m: sign521(q2, m), "secp521r1_signature_of_another_key", bad, "signed with another key")
+    custom(k521, lambda m: (lambda x: bytes([x[0] ^ 2]) + x[1:])(sign521(q, m)), "secp521r1_negated_nonce_point", bad,
+           "the parity bit of R in the signature header is flipped")
+    custom(k521, lambda m: (lambda x: bytes([x[0] ^ 32]) + x[1:])(sign521(q, m)), "secp521r1_reserved_header_bit", bad,
+           "bit 5 of the signature header must be 0")
+    custom(b"\x02" + bytes([qx[0] ^ 32]) + qx[1:], lambda m: sign521(q, m), "secp521r1_public_key_header", bad,
+           "bit 5 of the public key header must be 0")
+
+    def second_on(message):
+        return lambda m: (lambda x: x + sign521(q, message(m, x)))(sign(d, m))
+
+    custom(k03, second_on(lambda m, x: m), "hybrid_03_second_signs_the_sighash", bad,
+           "both signatures are over the sighash: the second one must be over TapCombine(sighash || first)")
+    custom(k03, lambda m: (lambda x: bytes([x[0] ^ 1]) + x[1:] + sign521(q, tagged_hash("TapCombine", m + bytes([x[0] ^ 1]) + x[1:])))(sign(d, m)),
+           "hybrid_03_first_component_invalid", bad, "only the secp256k1 signature is wrong; the second one commits to it as it is")
+    custom(k03, lambda m: sign(d, m) + sign521(q2, tagged_hash("TapCombine", m + sign(d, m))),
+           "hybrid_03_second_component_invalid", bad, "only the secp521r1 signature is wrong: it is from another key")
+
+    def reverse(m):
+        first = sign521(q, m)
+        return first + sign(d, tagged_hash("TapCombine", m + first))
+
+    custom(b"\x03" + qx + px, reverse, "hybrid_03_keys_and_signatures_reversed", bad,
+           "keys, signatures and signing order are all secp521r1 first")
+    custom(b"\x03" + qx + px, lambda m: sign_hybrid(d, q, m), "hybrid_03_keys_reversed", bad,
+           "the signatures are in component order but the keys are not")
+    custom(k03, lambda m: (lambda x: x[64:] + x[:64])(sign_hybrid(d, q, m)), "hybrid_03_signatures_reversed", bad,
+           "the keys are in component order but the signatures are not")
+
+    # One input checks two hybrid keys that share their secp256k1 component.
+    k03b = b"\x03" + px + qx2
+    pair = (W, push(k03) + b"\xad" + push(k03b) + b"\xac")
+
+    def shared(second):
+        s = Spend()
+        n = s.add(p2mr_output_script(pair), [b"", b"", pair[1], bytes([W])])
+        m1, m2 = (tagged_hash("TapSighash", s.message(n, 1, pair, b"", k)) for k in (k03, k03b))
+        s.ins[n]["witness"][:2] = [second(m1, m2) + b"\x01", sign_hybrid(d, q, m1) + b"\x01"]
+        return s, n
+
+    emit("shared_component_two_signatures", *shared(lambda m1, m2: sign_hybrid(d, q2, m2)), None,
+         "two 0x03 keys with the same secp256k1 component, each with its own signature")
+    emit("shared_component_signature_reused", *shared(lambda m1, m2: sign_hybrid(d, q, m1)), bad,
+         "the signature for the first key is used again for the second")
+    emit("shared_component_first_part_reused",
+         *shared(lambda m1, m2: sign(d, m1) + sign521(q2, tagged_hash("TapCombine", m2 + sign(d, m1)))), bad,
+         "the secp256k1 part is taken from the signature for the first key; the second key's owner signs the rest")
+
+    # Budget: an annex pads the witness to the exact cost, and to one unit less.
+    for name, pubkey, make, cost in (
+        ("secp521r1", k521, lambda m: sign521(q, m), 131),
+        ("hybrid_03", k03, lambda m: sign_hybrid(d, q, m), 181),
+    ):
+        k, size = 1, cost
+        while cost * k - size < 3:
+            k += 1
+            script = b"\x76" * (k - 1) + (push(pubkey) + b"\xad") * (k - 1) + push(pubkey) + b"\xac"
+            size = 1 + len(ser_script(make(bytes(32)) + b"\x01")) + len(ser_script(script)) + 2
+        for tag, left in (("exact", 0), ("short_by_one", -1)):
+            annex = b"\x50" + bytes(cost * k - size + left - 2)
+            lf = (W, script)
+            s = Spend()
+            n = s.add(p2mr_output_script(lf), [b"", script, bytes([W]), annex])
+            msg = s.message(n, 1, lf, b"", pubkey)
+            s.ins[n]["witness"][0] = make(tagged_hash("TapSighash", msg)) + b"\x01"
+            assert 1 + sum(len(ser_script(e)) for e in s.ins[n]["witness"]) == cost * k + left
+            emit(f"budget_{name}_{tag}", s, n, None if left == 0 else "signature operation budget exceeded",
+                 f"{k} checks at {cost} units each with a witness of {cost * k + left} bytes", None if left else msg)
 
     # Threshold with OP_CHECKSIGADD.
     d2, px2 = key("b")
