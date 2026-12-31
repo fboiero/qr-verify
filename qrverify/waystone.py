@@ -1,4 +1,4 @@
-"""Executable specification of Waystone P2MR spends, with a Wayscript subset.
+"""Executable specification of Waystone P2MR spends.
 
 Written from the text of three drafts published on 30 December 2026, and of BIP 363 (SHRINCS):
 
@@ -7,10 +7,9 @@ Written from the text of three drafts published on 30 December 2026, and of BIP 
 - BIP Schnorr Signatures for secp521r1, https://github.com/BitcoinWaystone/bips/pull/3 (32ad5511)
 
 The P2MR layer is complete: witness shape, annex, control block, Merkle root and undefined leaf
-versions. For leaf version 0xc2 it implements the signature message, the signature operation
-budget, the key type rules, the large-element rule and a subset of opcodes. secp256k1,
-secp521r1 and SHRINCS signatures and their hybrids are verified. An opcode outside the subset
-raises Unsupported, so a "valid" verdict is never a guess.
+versions. Leaf version 0xc2 runs every opcode of Wayscript (``wayscript.py``), with the new
+signature message, the signature operation budget and the key type rules. secp256k1, secp521r1
+and SHRINCS signatures and their hybrids are verified.
 
 The drafts do not define error names. The ones here are descriptive and not normative.
 """
@@ -19,29 +18,11 @@ from __future__ import annotations
 
 from typing import List, Optional, Sequence
 
-from . import bip340, schnorr521, shrincs
+from . import bip340, schnorr521, shrincs, wayscript
 from .p2mr import (
     ANNEX_TAG,
     MAX_PATH_NODES,
-    MAX_STACK_SIZE,
-    OP_0,
-    OP_1,
-    OP_16,
-    OP_1NEGATE,
-    OP_CHECKSIG,
-    OP_CHECKSIGADD,
-    OP_NUMEQUAL,
-    OP_PUSHDATA1,
-    OP_PUSHDATA2,
-    OP_PUSHDATA4,
-    OP_RETURN,
-    OP_SUCCESS,
-    Unsupported,
     ValidationError,
-    _cast_to_bool,
-    _encode_num,
-    _parse_script,
-    _script_num,
     is_p2mr,
     tagged_hash,
     tapbranch_hash,
@@ -50,11 +31,6 @@ from .p2mr import (
 from .tx import Prevout, Tx, compact_size, ser_bytes, sha256
 
 WAYSCRIPT_LEAF_VERSION = 0xC2
-MAX_PUSH_SIZE = 520
-MAX_INITIAL_ELEMENT_SIZE = 6000
-OP_VERIFY, OP_DROP, OP_DUP, OP_SWAP, OP_SIZE = 0x69, 0x75, 0x76, 0x7C, 0x82
-OP_CHECKSIGVERIFY = 0xAD
-
 SECP256K1, SECP521R1, SHRINCS = 0x01, 0x02, 0x40
 KEY_SIZE = {SECP256K1: 32, SECP521R1: 66, SHRINCS: 48}
 SIG_SIZE = {SECP256K1: 64, SECP521R1: 131}  # SHRINCS takes what remains
@@ -83,6 +59,7 @@ def signature_message(
     leaf_hash: bytes,
     merkle_path: bytes,
     pubkey: bytes,
+    codesep: int = wayscript.NO_CODESEPARATOR,
 ) -> bytes:
     """Return 0x01 || msg, whose TapSighash is the signed message m."""
     annexes = [input_annex(spk, i.witness) for i, (_, spk) in zip(tx.vin, prevouts)]
@@ -110,7 +87,7 @@ def signature_message(
     if hash_type & 3 == 3:
         m += sha256(tx.vout[index].serialize())
     m += tagged_hash("TapLeafPath", leaf_hash + merkle_path)
-    return m + pubkey + b"\xff\xff\xff\xff"  # OP_CODESEPARATOR is outside the subset
+    return m + pubkey + codesep.to_bytes(4, "little")
 
 
 class _Context:
@@ -120,7 +97,7 @@ class _Context:
         self.tx, self.index, self.prevouts = tx, index, prevouts
         self.leaf_hash, self.merkle_path, self.budget = leaf_hash, merkle_path, budget
 
-    def check(self, pubkey: bytes, sig: bytes) -> None:
+    def check(self, pubkey: bytes, sig: bytes, codesep: int) -> None:
         """Signature opcode steps 2 to 4 for a non-empty signature."""
         components = key_components(pubkey[0])
         fixed = sum(SIG_SIZE.get(c, 0) for c in components)
@@ -143,7 +120,7 @@ class _Context:
         if len(body) < fixed or (len(body) > fixed and SHRINCS not in components):
             raise ValidationError("invalid signature size")
         msg = signature_message(
-            self.tx, self.index, self.prevouts, hash_type, self.leaf_hash, self.merkle_path, pubkey
+            self.tx, self.index, self.prevouts, hash_type, self.leaf_hash, self.merkle_path, pubkey, codesep
         )
         m = tagged_hash("TapSighash", msg)
         for c in components:
@@ -157,99 +134,6 @@ class _Context:
             if not ok:
                 raise ValidationError("invalid signature")
             m = tagged_hash("TapCombine", m + sig_c)
-
-
-def _has_op_success(script: bytes) -> bool:
-    i = 0
-    while i < len(script):
-        op = script[i]
-        if op in OP_SUCCESS:
-            return True
-        i += 1
-        if 0x01 <= op <= 0x4B:
-            i += op
-        elif op == OP_PUSHDATA1 and i < len(script):
-            i += 1 + script[i]
-        elif op == OP_PUSHDATA2:
-            i += 2 + int.from_bytes(script[i : i + 2], "little")
-        elif op == OP_PUSHDATA4:
-            i += 4 + int.from_bytes(script[i : i + 4], "little")
-    return False
-
-
-def execute_wayscript(script: bytes, stack: List[bytes], ctx: _Context) -> None:
-    if _has_op_success(script):
-        return
-    stack = list(stack)
-    if len(stack) > MAX_STACK_SIZE:
-        raise ValidationError("stack size limit exceeded")
-    if any(len(e) > MAX_INITIAL_ELEMENT_SIZE for e in stack):
-        raise ValidationError("element size limit exceeded")
-
-    def need(n: int) -> None:
-        if len(stack) < n:
-            raise ValidationError("not enough stack elements")
-
-    def small(e: bytes) -> bytes:
-        if len(e) > MAX_PUSH_SIZE:
-            raise ValidationError("large element read or copied")
-        return e
-
-    for op, data in _parse_script(script):
-        if data is not None:
-            if len(data) > MAX_PUSH_SIZE:
-                raise ValidationError("element size limit exceeded")
-            stack.append(data)
-        elif op == OP_0:
-            stack.append(b"")
-        elif op == OP_1NEGATE:
-            stack.append(b"\x81")
-        elif OP_1 <= op <= OP_16:
-            stack.append(bytes([op - OP_1 + 1]))
-        elif op == OP_RETURN:
-            raise ValidationError("OP_RETURN executed")
-        elif op == OP_VERIFY:
-            need(1)
-            if not _cast_to_bool(small(stack.pop())):
-                raise ValidationError("verify failed")
-        elif op == OP_DROP:
-            need(1)
-            stack.pop()
-        elif op == OP_DUP:
-            need(1)
-            stack.append(small(stack[-1]))
-        elif op == OP_SWAP:
-            need(2)
-            stack[-1], stack[-2] = stack[-2], stack[-1]
-        elif op == OP_SIZE:
-            need(1)
-            stack.append(_encode_num(len(stack[-1])))
-        elif op == OP_NUMEQUAL:
-            need(2)
-            y, x = _script_num(small(stack.pop())), _script_num(small(stack.pop()))
-            stack.append(_encode_num(int(x == y)))
-        elif op in (OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKSIGADD):
-            need(3 if op == OP_CHECKSIGADD else 2)
-            pubkey = stack.pop()
-            count = _script_num(stack.pop()) if op == OP_CHECKSIGADD else 0
-            sig = stack.pop()
-            if not pubkey:
-                raise ValidationError("empty public key")
-            if sig:
-                ctx.check(pubkey, sig)
-            if op == OP_CHECKSIGVERIFY:
-                if not sig:
-                    raise ValidationError("empty signature in OP_CHECKSIGVERIFY")
-            else:
-                stack.append(_encode_num(count + bool(sig)))
-        else:
-            raise Unsupported(f"opcode 0x{op:02x} is outside the modelled subset")
-        if len(stack) > MAX_STACK_SIZE:
-            raise ValidationError("stack size limit exceeded")
-    if len(stack) != 1:
-        raise ValidationError("stack size must be exactly one after execution")
-    if not _cast_to_bool(stack[0]):
-        raise ValidationError("script evaluated to false")
 
 
 def validate_input(tx: Tx, index: int, prevouts: Sequence[Prevout]) -> None:
@@ -276,4 +160,4 @@ def validate_input(tx: Tx, index: int, prevouts: Sequence[Prevout]) -> None:
     if leaf_version != WAYSCRIPT_LEAF_VERSION:
         return  # undefined leaf version, 0xc0 included
     budget = len(compact_size(len(witness))) + sum(len(ser_bytes(e)) for e in witness)
-    execute_wayscript(script, stack, _Context(tx, index, prevouts, leaf_hash, path, budget))
+    wayscript.execute(script, stack, _Context(tx, index, prevouts, leaf_hash, path, budget))

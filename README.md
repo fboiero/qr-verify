@@ -6,7 +6,7 @@ Developed at UTN-FRVM, Argentina. Pure Python, no dependencies. MIT licensed.
 
 | Proposal | What is here | Checked against |
 |---|---|---|
-| **Waystone and Wayscript** (drafts, 30 December 2026) | P2MR and Wayscript validator, [130 spend vectors](vectors/waystone_p2mr_spending.json) | Two other implementations ran the first 102 vectors ([details](docs/waystone.md)) |
+| **Waystone and Wayscript** (drafts, 30 December 2026) | P2MR and Wayscript validator, [317 spend vectors](vectors/waystone_p2mr_spending.json) | Two other implementations ran the first 102 vectors ([details](docs/waystone.md)) |
 | **BIP 363, SHRINCS** (draft) | Verifier and test signer | The published fingerprints of the draft's own vectors |
 | **Schnorr on secp521r1** (draft) | Verifier | The draft's own vectors |
 | **BIP 360, P2MR** | Spend validator and conformance run | The BIP's vectors and reference code ([details](docs/bip360.md)) |

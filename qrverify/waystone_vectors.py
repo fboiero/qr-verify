@@ -3,7 +3,7 @@
 
 The generator does not use the validator (qrverify.waystone) to build anything. Trees and
 control blocks come from the Python code in the Waystone draft, and signature messages from a
-second implementation below. The validator then has to reach the stated verdict.
+second implementation below (RIPEMD-160 is shared, and tested against published hashes). The validator then has to reach the stated verdict.
 
 Usage:
     python -m qrverify.waystone_vectors --write vectors/waystone_p2mr_spending.json
@@ -22,6 +22,8 @@ from pathlib import Path
 from . import bip340, schnorr521, waystone
 from .shrincs_signer import BALANCED, named_key
 from .tx import Tx
+from .wayscript import ripemd160
+from .wayscript_cases import asm, cases
 
 DRAFTS = {
     "waystone": "https://github.com/BitcoinWaystone/bips/pull/2 at e656aaba",
@@ -132,6 +134,10 @@ def sign_hybrid(d1: int, d2: int, m: bytes) -> bytes:
     return first + sign521(d2, tagged_hash("TapCombine", m + first))
 
 
+def hash160(data: bytes) -> bytes:
+    return ripemd160(hashlib.sha256(data).digest())
+
+
 def _sha(*parts: bytes) -> bytes:
     h = hashlib.sha256()
     for p in parts:
@@ -180,7 +186,7 @@ class Spend:
         w = p["witness"]
         return w[-1] if p2mr and len(w) > 1 and w[-1].startswith(b"\x50") else b""
 
-    def message(self, n: int, ht: int, leaf, path: bytes, pubkey: bytes) -> bytes:
+    def message(self, n: int, ht: int, leaf, path: bytes, pubkey: bytes, codesep: int = 0xFFFFFFFF) -> bytes:
         """Fields of the Wayscript signature message in order, hash not applied."""
         me, everyone, anyone = self.ins[n], self.ins, ht >= 0x80
         fields = [b"\x01", bytes([ht]), struct.pack("<II", self.version, self.locktime)]
@@ -206,7 +212,7 @@ class Spend:
             amount, spk = self.outs[n]
             fields.append(_sha(struct.pack("<Q", amount), ser_script(spk)))
         leaf_hash = tagged_hash("TapLeaf", bytes([leaf[0]]) + ser_script(leaf[1]))
-        fields += [tagged_hash("TapLeafPath", leaf_hash + path), pubkey, b"\xff" * 4]
+        fields += [tagged_hash("TapLeafPath", leaf_hash + path), pubkey, struct.pack("<I", codesep)]
         return b"".join(fields)
 
     def bip342_message(self, n: int, ht: int, leaf) -> bytes:
@@ -245,6 +251,7 @@ def push(b: bytes) -> bytes:
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "vectors" / "waystone_p2mr_spending.json"
 W = 0xC2
 TRUE = b"\x01"
+A_PUSH = b"\x01" * 80
 
 
 def build() -> list:
@@ -722,6 +729,109 @@ def build() -> list:
     emit("checksigadd_two_of_two", s, n, None, "two secp256k1 keys with OP_CHECKSIG and OP_CHECKSIGADD")
     s.ins[n]["witness"][:2] = [b"", sigs[1]]
     emit("checksigadd_one_of_two", s, n, "script evaluated to false", "an empty second signature leaves the count at 1")
+
+    # --- The other opcodes ------------------------------------------------------------------------
+    for name, script, stack, error, comment in cases():
+        simple(name, (W, script), stack, error, comment)
+
+    # Signers for the scripts below: secp256k1, secp521r1 and SHRINCS keys, and a hybrid.
+    signers = {pk: c1, pk2: lambda m: sign(d2, m), k521: c2, k40: c40, k41: chain_of(c1, c40)}
+
+    def spend(name, script, stack, error, why, version=2, locktime=0, sequence=0xFFFFFFFD):
+        """A (pubkey, codesep_pos) pair in ``stack`` stands for the signature of that key."""
+        lf = (W, script)
+        s = Spend()
+        s.version, s.locktime = version, locktime
+        n = s.add(p2mr_output_script(lf))
+        s.ins[n]["sequence"] = sequence
+        s.ins[n]["witness"] = [
+            e if isinstance(e, bytes)
+            else signers[e[0]](tagged_hash("TapSighash", s.message(n, 1, lf, b"", *e))) + b"\x01"
+            for e in stack
+        ] + [script, bytes([W])]
+        emit(name, s, n, error, why)
+
+    none = 0xFFFFFFFF
+
+    # OP_CODESEPARATOR: the position counts opcodes, and a push is one opcode.
+    after = asm(A_PUSH, "DROP CODESEPARATOR", pk, "CHECKSIG")
+    spend("codeseparator", after, [(pk, 2)], None, "OP_CODESEPARATOR is opcode 2: a push of 80 bytes is one opcode")
+    spend("codeseparator_byte_position", after, [(pk, 83)], bad, "the signature commits to the byte offset 83")
+    spend("codeseparator_ignored", after, [(pk, none)], bad, "the signature commits to 0xffffffff, as if there were none")
+    spend("codeseparator_after_the_check", asm(pk, "CHECKSIG CODESEPARATOR"), [(pk, none)], None,
+          "only an OP_CODESEPARATOR that has run counts")
+    spend("codeseparator_last_of_two", asm("CODESEPARATOR CODESEPARATOR", pk, "CHECKSIG"), [(pk, 1)], None, "the last one counts")
+    spend("codeseparator_unexecuted", asm("CODESEPARATOR", 0, "IF CODESEPARATOR ENDIF", pk, "CHECKSIG"), [(pk, 0)], None,
+          "the second one is in a branch that does not run")
+    spend("codeseparator_per_signature", asm(pk, "CHECKSIGVERIFY CODESEPARATOR", k40, "CHECKSIG"), [(k40, 2), (pk, none)], None,
+          "a signature on each side of OP_CODESEPARATOR")
+    spend("codeseparator_hybrid", asm("CODESEPARATOR", k41, "CHECKSIG"), [(k41, 0)], None, "secp256k1 and SHRINCS after OP_CODESEPARATOR")
+
+    # Timelocks.
+    late = "unsatisfied locktime"
+    for name, want, error, why, kw in (
+        ("cltv_height", 500, None, "nLockTime is the required height", {"locktime": 500}),
+        ("cltv_height_too_early", 501, late, "one block short", {"locktime": 500}),
+        ("cltv_time_against_height", 500_000_000, late, "a time is not compared with a height", {"locktime": 499_999_999}),
+        ("cltv_height_against_time", 500, late, "a height is not compared with a time", {"locktime": 500_000_000}),
+        ("cltv_final_sequence", 500, late, "nSequence 0xffffffff turns nLockTime off", {"locktime": 500, "sequence": none}),
+        ("cltv_negative", -1, "negative locktime", "negative operand", {"locktime": 500}),
+        ("cltv_five_bytes", none, None, "0xffffffff takes five bytes as a script number", {"locktime": none}),
+    ):
+        spend(name, asm(want, "CLTV DROP", 1), [], error, why, **kw)
+    spend("cltv_six_bytes", asm(b"\x01" + bytes(5), "CLTV DROP", 1), [], "invalid script number", "operands have at most five bytes", locktime=500)
+    spend("cltv_empty_stack", asm("CLTV", 1), [], "not enough stack elements", "no operand", locktime=500)
+    minutes = 1 << 22
+    for name, want, error, why, kw in (
+        ("csv_blocks", 144, None, "nSequence is the required number of blocks", {"sequence": 144}),
+        ("csv_blocks_too_early", 145, late, "one block short", {"sequence": 144}),
+        ("csv_time", minutes | 7, None, "a relative time", {"sequence": minutes | 8}),
+        ("csv_time_against_blocks", minutes | 7, late, "a time is not compared with blocks", {"sequence": 8}),
+        ("csv_version_1", 144, late, "a transaction of version 1 has no relative locktime", {"sequence": 144, "version": 1}),
+        ("csv_disabled_in_input", 144, late, "bit 31 of nSequence turns the relative locktime off", {"sequence": 1 << 31 | 144}),
+        ("csv_disabled_in_operand", 1 << 31 | 145, None, "bit 31 of the operand makes OP_CSV do nothing", {"sequence": 0}),
+        ("csv_other_bits_ignored", 1 << 16 | 144, None, "only the type bit and the low 16 bits are compared", {"sequence": 144}),
+        ("csv_negative", -1, "negative locktime", "negative operand", {"sequence": 144}),
+    ):
+        spend(name, asm(want, "CSV DROP", 1), [], error, why, **kw)
+    for op in ("CLTV", "CSV"):
+        spend(f"large_element_{op.lower()}", asm(f"{op} DROP", 1), [bytes(521)], "large element read or copied",
+              f"OP_{op} reads its operand", locktime=500, sequence=144)
+
+    # Miniscript fragments with keys of the new types. Signatures of more than 520 bytes are moved
+    # by the wrappers s: and a:, and measured by j:.
+    digest = hashlib.sha256(b"p" * 32).digest()
+    hashlock = asm("SIZE", 32, "EQUALVERIFY SHA256", digest)
+    both = asm(k40, "CHECKSIG SWAP", k521, "CHECKSIG BOOLAND")
+    spend("miniscript_and_b_s", both, [(k521, none), (k40, none)], None, "and_b(pk(SHRINCS),s:pk(secp521r1))")
+    spend("miniscript_and_b_s_large", asm(k521, "CHECKSIG SWAP", k40, "CHECKSIG BOOLAND"), [(k40, none), (k521, none)], None,
+          "and_b(pk(secp521r1),s:pk(SHRINCS)): s: swaps a large signature")
+    spend("miniscript_and_b_a_large", asm(k521, "CHECKSIG TOALTSTACK", k40, "CHECKSIG FROMALTSTACK BOOLAND"), [(k40, none), (k521, none)],
+          None, "and_b(pk(secp521r1),a:pk(SHRINCS))")
+    recovery = asm(k40, "CHECKSIG IFDUP NOTIF", k521, "CHECKSIGVERIFY", 144, "CSV ENDIF")
+    spend("miniscript_or_d_first", recovery, [(k40, none)], None, "or_d(pk(SHRINCS),and_v(v:pk(secp521r1),older(144))): first key")
+    spend("miniscript_or_d_recovery", recovery, [(k521, none), b""], None, "the recovery key after 144 blocks", sequence=144)
+    spend("miniscript_or_d_recovery_too_early", recovery, [(k521, none), b""], late, "the recovery key after 143 blocks", sequence=143)
+    choice = asm("IF", k41, "CHECKSIG ELSE", 500, "CLTV VERIFY", pk2, "CHECKSIG ENDIF")
+    spend("miniscript_or_i_first", choice, [(k41, none), TRUE], None, "or_i(pk(hybrid),and_v(v:after(500),pk(secp256k1))): first branch")
+    spend("miniscript_or_i_second", choice, [(pk2, none), b""], None, "second branch", locktime=500)
+    spend("miniscript_or_i_wrong_branch", choice, [(pk2, none), TRUE], bad, "a secp256k1 signature for the hybrid key: no bytes are left for SHRINCS")
+    htlc = asm(k40, "CHECKSIGVERIFY") + hashlock + asm("EQUAL")
+    spend("miniscript_hashlock", htlc, [b"p" * 32, (k40, none)], None, "and_v(v:pk(SHRINCS),sha256(H))")
+    spend("miniscript_hashlock_wrong_preimage", htlc, [b"q" * 32, (k40, none)], "script evaluated to false", "another preimage")
+    spend("miniscript_hashlock_long_preimage", htlc, [b"p" * 33, (k40, none)], "verify failed", "33 bytes")
+    optional = asm("SIZE 0NOTEQUAL IF", k40, "CHECKSIGVERIFY", 1, "ENDIF")
+    spend("miniscript_j_large", optional, [(k40, none)], None, "jtv:pk(SHRINCS): OP_SIZE measures the large signature")
+    pkh = asm("DUP HASH160", hash160(k40), "EQUALVERIFY CHECKSIG")
+    spend("miniscript_pk_h", pkh, [(k40, none), k40], None, "pkh(SHRINCS): the public key is not a large element")
+    quorum = asm(k40, "CHECKSIG", k521, "CHECKSIGADD", pk, "CHECKSIGADD", 2, "NUMEQUAL")
+    spend("miniscript_multi_a", quorum, [(pk, none), b"", (k40, none)], None, "multi_a(2,SHRINCS,secp521r1,secp256k1) with the first and the last key")
+    spend("miniscript_multi_a_one_signature", quorum, [b"", b"", (k40, none)], "script evaluated to false", "one signature of two")
+    spend("miniscript_thresh", asm(k40, "CHECKSIG SWAP", k521, "CHECKSIG ADD SWAP", pk, "CHECKSIG ADD", 2, "EQUAL"),
+          [(pk, none), b"", (k40, none)], None, "thresh(2,pk(SHRINCS),s:pk(secp521r1),s:pk(secp256k1))")
+    for count, error in ((b"\x01\x00\x00\x00", None), (b"\x01\x00\x00\x00\x00", "invalid script number")):
+        spend(f"checksigadd_counter_{len(count)}_bytes", asm(count, pk, "CHECKSIGADD", 2, "NUMEQUAL"), [(pk, none)], error,
+              "the counter is a script number of at most four bytes")
     assert len({v["id"] for v in vectors}) == len(vectors)
     return vectors
 
@@ -737,8 +847,6 @@ def run(vectors: list) -> list:
             got = None
         except waystone.ValidationError as e:
             got = str(e)
-        except waystone.Unsupported as e:
-            got = f"unsupported: {e}"
         if got != v.get("error"):
             failures.append({"id": v["id"], "got": got, "want": v.get("error")})
     return failures

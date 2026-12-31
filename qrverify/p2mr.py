@@ -130,7 +130,7 @@ def _parse_script(script: bytes) -> List[tuple]:
         if 0x01 <= op <= 0x4B:
             n = op
         elif op == OP_PUSHDATA1:
-            n, i = script[i], i + 1
+            n, i = int.from_bytes(script[i : i + 1], "little"), i + 1
         elif op == OP_PUSHDATA2:
             n, i = int.from_bytes(script[i : i + 2], "little"), i + 2
         elif op == OP_PUSHDATA4:

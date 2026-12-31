@@ -33,6 +33,11 @@ Control blocks and undefined leaf versions, the annex, element size limits, key 
 types, the signature message, the signature operation budget, and the three signature schemes
 alone and combined. All eight cases that the Wayscript draft asks for are included.
 
+The script opcodes are covered too: what each one does, the draft's large-element table row by
+row, minimal `OP_IF` arguments, `OP_CODESEPARATOR`, timelocks, disabled opcodes and `OP_SUCCESSx`.
+The `miniscript_*` vectors use common Miniscript fragments with keys of the new types, where the
+wrappers move or measure SHRINCS signatures of more than 520 bytes.
+
 ## How far to trust them
 
 - **Unofficial.** The generator and the validator compute the signature message separately,
@@ -42,10 +47,17 @@ alone and combined. All eight cases that the Wayscript draft asks for are includ
   ([comment](https://github.com/BitcoinWaystone/bips/pull/1#issuecomment-8257364121)). Both
   agreed on 101 of 102. The other one, `p2mr_empty_witness`, used the witness format with
   every witness empty, which BIP 144 does not allow; it was fixed in `98e47ca`, and the report
-  says both then match all 102. We have not reproduced those runs. The 28 SHRINCS vectors came
+  says both then match all 102. We have not reproduced those runs. The 28 SHRINCS vectors and the 187 opcode vectors came
   later, and no other implementation has run them yet.
-- `tests/test_waystone.py` breaks 66 rules of the validator, one at a time, and requires at
-  least one vector to change its verdict each time.
+- `tests/test_waystone.py` breaks 126 rules of the validator, one at a time, and gives 24
+  arithmetic and hash opcodes a wrong result. At least one vector has to change its verdict
+  each time.
+- `tests/test_wayscript.py` runs random scripts and compares the final stacks with
+  python-bitcoinlib, which implements the script rules that came before Tapscript. It skips
+  itself if that library is not installed. Two differences are expected: that library does not
+  have the minimal `OP_IF` rule of BIP 342, and its `OP_WITHIN` pushes `00` for false where
+  Bitcoin Core pushes an empty element. Signature opcodes, timelocks and large elements are not part
+  of that comparison.
 - secp256k1, secp521r1 and SHRINCS signatures are verified, and so are their hybrids. The
   secp521r1 code passes the vectors of its draft (BitcoinWaystone/bips #3, `32ad5511`).
 - The SHRINCS verifier and the signer that makes the vectors are written from the text of BIP 363

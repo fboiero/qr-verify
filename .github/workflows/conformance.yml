@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: pip install pytest
+      - run: pip install pytest python-bitcoinlib==0.12.2
       - name: Unit tests
         run: python -m pytest -q tests
       - name: Full conformance run
