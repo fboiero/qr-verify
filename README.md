@@ -7,7 +7,7 @@ MIT for the secp521r1 vectors.
 | Tool | What it does | Status |
 |---|---|---|
 | `qrverify` | Independent executable specification of BIP-360 (P2MR) spend validation, plus a conformance run against the official vectors and the BIP's reference implementation | Prototype, all checks passing |
-| `qrverify.waystone` | The same for the P2MR and Wayscript rules of the Waystone drafts, with 102 unofficial spend vectors in `vectors/` | Draft: checked by one implementation only |
+| `qrverify.waystone` | The same for the P2MR and Wayscript rules of the Waystone drafts, with 102 unofficial spend vectors in `vectors/` | Draft: unofficial; two other implementations have run the vectors (see below) |
 | `qraudit` | Local quantum-exposure audit of a wallet's or custodian's UTXOs, with a migration order | Prototype |
 
 ## Why an independent validator
@@ -55,8 +55,14 @@ Both drafts say their test vectors are still to come.
 versions, control blocks, the annex, element limits, key types, hash types, the signature
 message and the signature operation budget.
 
-- **Unofficial.** No consensus implementation has checked them. The generator and the
-  validator compute the signature message separately, but one author wrote both.
+- **Unofficial.** The generator and the validator compute the signature message separately,
+  but one author wrote both.
+- **Run by others.** On 31 December 2026 jakob-btc reported running the vectors of `818f226`
+  against an experimental Waystone C++ verifier and DFX's TypeScript implementation
+  ([comment](https://github.com/BitcoinWaystone/bips/pull/1#issuecomment-8257364121)). Both
+  agreed on 101 of 102. The other one, `p2mr_empty_witness`, used the witness format with
+  every witness empty, which BIP 144 does not allow; it was fixed in `98e47ca`, and the report
+  says both then match all 102. We have not reproduced those runs.
 - `tests/test_waystone.py` breaks 49 rules of the validator, one at a time, and requires at
   least one vector to change its verdict each time.
 - secp256k1 and secp521r1 signatures are verified, and so is their hybrid, key type `0x03`. The
@@ -95,7 +101,7 @@ value. Nothing leaves the machine.
 ## Running
 
 ```bash
-python -m pytest tests            # 95 tests, about 20 s
+python -m pytest tests            # 97 tests, about 30 s
 python -m qrverify.conformance    # full run, about 20 s
 python -m qrverify.assets pq_script_assets.json  # P2MR entries of the Hashcover Core vectors
 scripts/refresh_bip360.sh <commit>  # re-vendor the BIP-360 material at another commit

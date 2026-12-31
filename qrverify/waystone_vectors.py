@@ -655,7 +655,7 @@ def main() -> int:
     a = ap.parse_args()
     if a.write:
         doc = {
-            "status": "Unofficial. Checked by one implementation, not by a consensus implementation.",
+            "status": "Unofficial. Generator and validator by one author; the README lists runs by other implementations.",
             "drafts": DRAFTS,
             "vectors": build(),
         }
