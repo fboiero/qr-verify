@@ -153,7 +153,8 @@ def _cast_to_bool(v: bytes) -> bool:
 
 
 def _script_num(v: bytes) -> int:
-    if len(v) > 4 or (v and v[-1] & 0x7F == 0 and (len(v) == 1 or not v[-2] & 0x80)):
+    # Consensus only limits the size: minimal encoding (MINIMALDATA) is a policy rule.
+    if len(v) > 4:
         raise ValidationError("invalid script number")
     n = int.from_bytes(v, "little")
     return n if not v or not v[-1] & 0x80 else -(n & ~(0x80 << (8 * (len(v) - 1))))

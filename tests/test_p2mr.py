@@ -156,6 +156,7 @@ def test_checksigadd_and_script_numbers():
         p2mr.execute_tapscript(two_of_two, [b"", b"\x01"], None)
     for n in (0, 1, 127, 128, 255, 256, -1, -127, -128, -255, 2**31 - 1):
         assert p2mr._script_num(p2mr._encode_num(n)) == n
-    for bad in (b"\x00", b"\x80", b"\x01\x00", b"\x01" * 5):
-        with pytest.raises(p2mr.ValidationError, match="script number"):
-            p2mr._script_num(bad)
+    for raw, n in ((b"\x00", 0), (b"\x80", 0), (b"\x01\x00", 1)):  # not minimal, still valid
+        assert p2mr._script_num(raw) == n
+    with pytest.raises(p2mr.ValidationError, match="script number"):
+        p2mr._script_num(b"\x01" * 5)

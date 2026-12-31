@@ -6,6 +6,7 @@ Vendored BIP-360 material in `third_party/` keeps its own BSD-3-Clause license.
 | Tool | What it does | Status |
 |---|---|---|
 | `qrverify` | Independent executable specification of BIP-360 (P2MR) spend validation, plus a conformance run against the official vectors and the BIP's reference implementation | Prototype, all checks passing |
+| `qrverify.waystone` | The same for the P2MR and Wayscript rules of the Waystone drafts, with 81 unofficial spend vectors in `vectors/` | Draft: checked by one implementation only |
 | `qraudit` | Local quantum-exposure audit of a wallet's or custodian's UTXOs, with a migration order | Prototype |
 
 ## Why an independent validator
@@ -45,15 +46,36 @@ Status: the reference code accepts empty leaf scripts since bitcoin/bips #2387 (
 16 December 2026). bitcoin/bips #2420 proposes specification text, spend vectors and
 detection for them. The table above is for `c1adae92`, before that change.
 
+## Waystone and Wayscript drafts (30 December 2026)
+
+`qrverify/waystone.py` follows BitcoinWaystone/bips #2 (`e656aaba`) and #1 (`411ae094`).
+Both drafts say their test vectors are still to come.
+`vectors/waystone_p2mr_spending.json` holds 81 spends (39 valid, 42 invalid) that cover leaf
+versions, control blocks, the annex, element limits, key types, hash types, the signature
+message and the signature operation budget.
+
+- **Unofficial.** No consensus implementation has checked them. The generator and the
+  validator compute the signature message separately, but one author wrote both.
+- `tests/test_waystone.py` breaks 42 rules of the validator, one at a time, and requires at
+  least one vector to change its verdict each time.
+- secp256k1 signatures are verified. No vector depends on a valid secp521r1 or SHRINCS
+  signature; the validator raises `Unsupported` there.
+- BIP-360 and Waystone share the output type but not the leaf versions. The ten BIP-360 spend
+  vectors with control byte `0xc1` are invalid under Waystone, and the outputs they spend need
+  no signature there, because leaf version `0xc0` is undefined.
+
+```bash
+python -m qrverify.waystone_vectors vectors/waystone_p2mr_spending.json
+```
+
 ## Scope and limits
 
 `qrverify` models the P2MR commitment layer completely and a tapscript subset: data pushes,
 `OP_0`..`OP_16`, `OP_CHECKSIG` and `OP_CHECKSIGADD` with 32-byte BIP-340 keys, `OP_NUMEQUAL`,
 `OP_RETURN`, `OP_SUCCESSx` and future leaf versions, under the BIP-342 limits on element size,
 stack size and signature opcodes. Any other opcode raises `Unsupported` instead of guessing. The BIP-340
-code is verification-only and not constant time. Post-quantum signature opcodes are not yet
-modelled; they are the next step, once the signature proposals expected by 31 January 2027 are
-published.
+code is verification-only and not constant time. Verification of SHRINCS and secp521r1
+signatures is not implemented yet.
 
 ## QR-Audit
 
@@ -70,7 +92,7 @@ value. Nothing leaves the machine.
 ## Running
 
 ```bash
-python -m pytest tests            # 39 tests, under a second
+python -m pytest tests            # 85 tests, about 10 s
 python -m qrverify.conformance    # full run, about 20 s
 python -m qrverify.assets pq_script_assets.json  # P2MR entries of the Hashcover Core vectors
 scripts/refresh_bip360.sh <commit>  # re-vendor the BIP-360 material at another commit
