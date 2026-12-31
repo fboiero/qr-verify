@@ -159,13 +159,15 @@ class Spend:
         return i
 
     def serialize(self) -> bytes:
-        out = struct.pack("<I", self.version) + b"\x00\x01" + bytes([len(self.ins)])
+        # BIP 144: the witness format is used only if some input has a witness.
+        segwit = any(i["witness"] for i in self.ins)
+        out = struct.pack("<I", self.version) + (b"\x00\x01" if segwit else b"") + bytes([len(self.ins)])
         for i in self.ins:
             out += i["outpoint"] + b"\x00" + struct.pack("<I", i["sequence"])
         out += bytes([len(self.outs)])
         for amount, spk in self.outs:
             out += struct.pack("<Q", amount) + ser_script(spk)
-        for i in self.ins:
+        for i in self.ins if segwit else ():
             out += ser_script(b"\x00" * len(i["witness"]))[: 1 if len(i["witness"]) < 253 else 3]
             out += b"".join(ser_script(e) for e in i["witness"])
         return out + struct.pack("<I", self.locktime)

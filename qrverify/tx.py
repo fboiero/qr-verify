@@ -88,6 +88,9 @@ class Tx:
         if segwit:
             for txin in vin:
                 txin.witness = [r.varbytes() for _ in range(r.varint())]
+            if not any(txin.witness for txin in vin):
+                # BIP 144: a transaction whose witnesses are all empty uses the original format.
+                raise ValueError("superfluous witness record")
         locktime = r.u32()
         if r.pos != len(raw):
             raise ValueError("trailing bytes after transaction")

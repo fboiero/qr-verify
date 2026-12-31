@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from qrverify import waystone, waystone_vectors  # noqa: E402
+from qrverify.tx import Tx  # noqa: E402
 
 FILE = ROOT / "vectors" / "waystone_p2mr_spending.json"
 VECTORS = json.loads(FILE.read_text())["vectors"]
@@ -133,3 +134,21 @@ def test_bip360_outputs_need_no_signature_under_waystone():
         waystone.validate_input(tx, index, prevouts)
         seen += 1
     assert seen == 10
+
+
+def test_witness_format_with_no_witness_is_rejected():
+    """BIP 144: a transaction whose witnesses are all empty must use the original format."""
+    raw = bytes.fromhex(
+        "02000000000101d78546eb2bde7b107b1c04d723de428940e0b8983e917cc0f08cc6f91c31060f0000000000"
+        "fdffffff01905f01000000000016001430303030303030303030303030303030303030300000000000"
+    )
+    with pytest.raises(ValueError, match="superfluous witness record"):
+        Tx.parse(raw)
+
+
+def test_empty_witness_vector_uses_the_original_format():
+    vectors = json.loads((ROOT / "vectors" / "waystone_p2mr_spending.json").read_text())["vectors"]
+    v = next(v for v in vectors if v["id"] == "p2mr_empty_witness")
+    raw = bytes.fromhex(v["tx"])
+    assert raw[4:6] != b"\x00\x01"
+    assert Tx.parse(raw).vin[0].witness == []
