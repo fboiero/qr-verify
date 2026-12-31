@@ -2,12 +2,12 @@
 
 Open tooling for Bitcoin's post-quantum transition, developed at UTN-FRVM. MIT licensed.
 Vendored material in `third_party/` keeps its own license: BSD-3-Clause for BIP-360, CC0-1.0 or
-MIT for the secp521r1 vectors.
+MIT for the secp521r1 vectors and the SHRINCS vector inputs.
 
 | Tool | What it does | Status |
 |---|---|---|
 | `qrverify` | Independent executable specification of BIP-360 (P2MR) spend validation, plus a conformance run against the official vectors and the BIP's reference implementation | Prototype, all checks passing |
-| `qrverify.waystone` | The same for the P2MR and Wayscript rules of the Waystone drafts, with 102 unofficial spend vectors in `vectors/` | Draft: unofficial; two other implementations have run the vectors (see below) |
+| `qrverify.waystone` | The same for the P2MR and Wayscript rules of the Waystone drafts, with 130 unofficial spend vectors in `vectors/` | Draft: unofficial; two other implementations have run the first 102 vectors (see below) |
 | `qraudit` | Local quantum-exposure audit of a wallet's or custodian's UTXOs, with a migration order | Prototype |
 
 ## Why an independent validator
@@ -51,7 +51,7 @@ detection for them. The table above is for `c1adae92`, before that change.
 
 `qrverify/waystone.py` follows BitcoinWaystone/bips #2 (`e656aaba`) and #1 (`4e627caf`).
 Both drafts say their test vectors are still to come.
-`vectors/waystone_p2mr_spending.json` holds 102 spends (46 valid, 56 invalid) that cover leaf
+`vectors/waystone_p2mr_spending.json` holds 130 spends (57 valid, 73 invalid) that cover leaf
 versions, control blocks, the annex, element limits, key types, hash types, the signature
 message and the signature operation budget.
 
@@ -62,12 +62,17 @@ message and the signature operation budget.
   ([comment](https://github.com/BitcoinWaystone/bips/pull/1#issuecomment-8257364121)). Both
   agreed on 101 of 102. The other one, `p2mr_empty_witness`, used the witness format with
   every witness empty, which BIP 144 does not allow; it was fixed in `98e47ca`, and the report
-  says both then match all 102. We have not reproduced those runs.
-- `tests/test_waystone.py` breaks 49 rules of the validator, one at a time, and requires at
+  says both then match all 102. We have not reproduced those runs. The 28 SHRINCS vectors came
+  later, and no other implementation has run them yet.
+- `tests/test_waystone.py` breaks 66 rules of the validator, one at a time, and requires at
   least one vector to change its verdict each time.
-- secp256k1 and secp521r1 signatures are verified, and so is their hybrid, key type `0x03`. The
-  secp521r1 code passes the vectors of its draft (BitcoinWaystone/bips #3, `32ad5511`). SHRINCS
-  is not implemented: the validator raises `Unsupported` there and no vector depends on it.
+- secp256k1, secp521r1 and SHRINCS signatures are verified, and so are their hybrids. The
+  secp521r1 code passes the vectors of its draft (BitcoinWaystone/bips #3, `32ad5511`).
+- The SHRINCS verifier and the signer that makes the vectors are written from the text of BIP 363
+  (SHRINCS/shrincs-bip at `996038b9`). That repository publishes only the SHA-256 of its two
+  vector files. `tests/test_shrincs.py` builds both files with our signer and gets the same
+  hashes, so key generation and signing match it byte for byte. Those files hold valid
+  signatures only; the invalid cases here are our own reading of the text.
 - All eight cases that the Wayscript draft asks for are covered. The hybrid ones use `0x03`.
 - BIP-360 and Waystone share the output type but not the leaf versions. The ten BIP-360 spend
   vectors with control byte `0xc1` are invalid under Waystone, and the outputs they spend need
@@ -83,8 +88,8 @@ python -m qrverify.waystone_vectors vectors/waystone_p2mr_spending.json
 `OP_0`..`OP_16`, `OP_CHECKSIG` and `OP_CHECKSIGADD` with 32-byte BIP-340 keys, `OP_NUMEQUAL`,
 `OP_RETURN`, `OP_SUCCESSx` and future leaf versions, under the BIP-342 limits on element size,
 stack size and signature opcodes. Any other opcode raises `Unsupported` instead of guessing. The BIP-340
-code is verification-only and not constant time. Verification of SHRINCS
-signatures is not implemented yet.
+code is verification-only and not constant time. `qrverify/shrincs_signer.py` signs with public test
+keys only: it keeps no state and must never be used for funds.
 
 ## QR-Audit
 
@@ -101,7 +106,7 @@ value. Nothing leaves the machine.
 ## Running
 
 ```bash
-python -m pytest tests            # 97 tests, about 30 s
+python -m pytest tests            # 120 tests, about a minute
 python -m qrverify.conformance    # full run, about 20 s
 python -m qrverify.assets pq_script_assets.json  # P2MR entries of the Hashcover Core vectors
 scripts/refresh_bip360.sh <commit>  # re-vendor the BIP-360 material at another commit

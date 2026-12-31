@@ -1,0 +1,82 @@
+{
+ "keygen": [
+  {
+   "seed": "62786d73732d35",
+   "balanced": true,
+   "depth": 5
+  },
+  {
+   "seed": "62786d73732d38",
+   "balanced": true,
+   "depth": 8
+  },
+  {
+   "seed": "75786d73732d35",
+   "balanced": false,
+   "depth": 5
+  },
+  {
+   "seed": "75786d73732d36",
+   "balanced": false,
+   "depth": 6
+  },
+  {
+   "seed": "75786d73732d38",
+   "balanced": false,
+   "depth": 8
+  },
+  {
+   "seed": "75786d73732d323535",
+   "balanced": false,
+   "depth": 255
+  }
+ ],
+ "signatures_valid": [
+  {
+   "message": "68656c6c6f",
+   "ctx": "",
+   "seckey": "9808b8a20a3985fe718939c9346d8965d46620508f040f53774de8070795a061759a6b5e090187b5ec68cd47e03b7339b001fdf281e15e0cdf8f43c54ebc8a96000608aaad9493ab2c607c3c3addfa746b6b",
+   "state_ctr": 0,
+   "opt_rand": null
+  },
+  {
+   "message": "68656c6c6f",
+   "ctx": "",
+   "seckey": "9808b8a20a3985fe718939c9346d8965d46620508f040f53774de8070795a061759a6b5e090187b5ec68cd47e03b7339b001fdf281e15e0cdf8f43c54ebc8a96000608aaad9493ab2c607c3c3addfa746b6b",
+   "state_ctr": 2,
+   "opt_rand": null
+  },
+  {
+   "message": "68656c6c6f",
+   "ctx": "",
+   "seckey": "659f1db58b8e2d879fc3915ba778c93b62262cbc144bf4707d0705780ba2e2e8fd88bc133af444b91aa77bcd01bd27dda8750154f486a3e00a563d51d96729ad0105d5dab9e1d2e67006791e40f0a8e5f1a9",
+   "state_ctr": 22,
+   "opt_rand": null
+  },
+  {
+   "message": "68656c6c6f",
+   "ctx": "",
+   "seckey": "9808b8a20a3985fe718939c9346d8965d46620508f040f53774de8070795a061759a6b5e090187b5ec68cd47e03b7339b001fdf281e15e0cdf8f43c54ebc8a96000608aaad9493ab2c607c3c3addfa746b6b",
+   "state_ctr": null,
+   "opt_rand": null
+  },
+  {
+   "message": "68656c6c6f",
+   "ctx": "",
+   "seckey": "da5224d25101b32ec768fe5d206ec439c1fd6eedad5b4f07ead77a8a36b1158b18c9d2e2458f0582e6c6b00c8730d32e4f1e1570c8dba6513f40863fb1182bd000ff3f9abe47a311611b9c19528571e21f23",
+   "state_ctr": 64,
+   "opt_rand": null
+  },
+  {
+   "message": "68656c6c6f",
+   "ctx": "",
+   "seckey": "da5224d25101b32ec768fe5d206ec439c1fd6eedad5b4f07ead77a8a36b1158b18c9d2e2458f0582e6c6b00c8730d32e4f1e1570c8dba6513f40863fb1182bd000ff3f9abe47a311611b9c19528571e21f23",
+   "state_ctr": 254,
+   "opt_rand": null
+  }
+ ],
+ "fingerprints": {
+  "keygen": "bb95274a3fdcca72c7743fe0f4336827e62bab92f8a048320edacfc0548f672a",
+  "signatures_valid": "7db1e21015b7bba6b8b70dc9e547038472ef9c86644086ffaf93d5c8154cd279"
+ }
+}

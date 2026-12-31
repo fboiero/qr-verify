@@ -10,12 +10,13 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from qrverify import waystone, waystone_vectors  # noqa: E402
+from qrverify import shrincs, waystone, waystone_vectors  # noqa: E402
 from qrverify.tx import Tx  # noqa: E402
 
 FILE = ROOT / "vectors" / "waystone_p2mr_spending.json"
 VECTORS = json.loads(FILE.read_text())["vectors"]
 SOURCE = Path(waystone.__file__).read_text()
+SHRINCS_SOURCE = Path(shrincs.__file__).read_text()
 
 
 def test_vectors_agree():
@@ -67,6 +68,10 @@ MUTANTS = [
     ("secp521r1 costs 131", "SECP521R1: 131}  # SHRINCS costs", "SECP521R1: 130}  # SHRINCS costs"),
     ("secp521r1 costs no more than 131", "SECP521R1: 131}  # SHRINCS costs", "SECP521R1: 132}  # SHRINCS costs"),
     ("a hybrid costs the sum", "cost = sum(COST.get(c, 0) for c in components)", "cost = max([COST.get(c, 0) for c in components] or [0])"),
+    ("SHRINCS component is verified", "ok = shrincs.verify(pk, m, sig_c)", "ok = True"),
+    ("SHRINCS costs its size", "cost += len(sig) - 1 - fixed", "cost += len(sig) - 2 - fixed"),
+    ("SHRINCS costs no more than its size", "cost += len(sig) - 1 - fixed", "cost += len(sig) - fixed"),
+    ("SHRINCS is the last component", "return [c for c in (SECP256K1, SECP521R1, SHRINCS)", "return [c for c in (SHRINCS, SECP256K1, SECP521R1)"),
     ("epoch 0x01", 'm = b"\\x01" + bytes([hash_type])', 'm = b"\\x00" + bytes([hash_type])'),
     ("message commits to the path", 'tagged_hash("TapLeafPath", leaf_hash + merkle_path)', 'tagged_hash("TapLeafPath", leaf_hash)'),
     ("message commits to the key", "return m + pubkey +", 'return m + b"\\x00" +'),
@@ -80,14 +85,48 @@ MUTANTS = [
 ]
 
 
+# The same for the SHRINCS verifier. The rules of its hash functions are left to test_shrincs.py.
+SHRINCS_MUTANTS = [
+    ("context is bitcoin0", 'CTX_WAYSCRIPT = b"bitcoin0"', 'CTX_WAYSCRIPT = b""'),
+    ("digits add up to 240", "if sum(digits) != SF_DIGIT_SUM:", "if False:"),
+    ("leaf index in range", "if index >> depth:", "if False:"),
+    ("index field of at most 4 bytes", "min(depth, SF_INDEX_BITS)", "depth"),
+    ("index field grows with the depth", "(min(depth, SF_INDEX_BITS) + 7) // 8", "1"),
+    ("stateful size is exact", "if len(sig) != 1 + N + index_size + 2 + N * (SF_CHAINS + depth):", "if len(sig) < 1 + N + index_size + 2 + N * (SF_CHAINS + depth):"),
+    ("stateless size is exact", "if len(sig) != SL_SIZE:", "if len(sig) < SL_SIZE:"),
+    ("stateful path binds the stateless root", "ctx + pk[16:32] + msg", "ctx + msg"),
+    ("stateless path binds the stateful root", "ctx + pk[32:48] + msg", "ctx + msg"),
+    ("stateful root is compared", "return root == pk[32:48]", "return True"),
+    ("stateless root is compared", "return node == pk[16:32]", "return True"),
+    ("0xff selects the stateless path", "if sig[0] == SF_ROOT_HEIGHT:", "if False:"),
+    ("Merkle direction", "sibling + node if index & 1 else node + sibling", "node + sibling"),
+]
+
+
+def load(source, name):
+    module = types.ModuleType(name)
+    module.__package__ = "qrverify"
+    exec(compile(source, name, "exec"), module.__dict__)
+    return module
+
+
 @pytest.mark.parametrize("rule,old,new", MUTANTS, ids=[m[0] for m in MUTANTS])
-def test_vectors_catch_a_broken_rule(monkeypatch, rule, old, new):
+def test_vectors_catch_a_broken_rule(rule, old, new):
     assert SOURCE.count(old) == 1, "the mutant no longer applies"
-    mutant = types.ModuleType("qrverify.waystone_mutant")
-    mutant.__package__ = "qrverify"
-    exec(compile(SOURCE.replace(old, new), "mutant", "exec"), mutant.__dict__)
+    assert_caught(load(SOURCE.replace(old, new), "waystone_mutant"), rule, VECTORS)
+
+
+@pytest.mark.parametrize("rule,old,new", SHRINCS_MUTANTS, ids=[m[0] for m in SHRINCS_MUTANTS])
+def test_vectors_catch_a_broken_shrincs_rule(rule, old, new):
+    assert SHRINCS_SOURCE.count(old) == 1, "the mutant no longer applies"
+    mutant = load(SOURCE, "waystone_mutant")
+    mutant.shrincs = load(SHRINCS_SOURCE.replace(old, new), "shrincs_mutant")
+    assert_caught(mutant, rule, [v for v in VECTORS if "shrincs" in v["id"] or "hybrid_4" in v["id"]])
+
+
+def assert_caught(mutant, rule, vectors):
     changed = []
-    for v in VECTORS:
+    for v in vectors:
         tx = waystone_vectors.Tx.parse(bytes.fromhex(v["tx"]))
         prevouts = [(p["amountSats"], bytes.fromhex(p["scriptPubKey"])) for p in v["prevouts"]]
         try:

@@ -20,12 +20,14 @@ import sys
 from pathlib import Path
 
 from . import bip340, schnorr521, waystone
+from .shrincs_signer import BALANCED, named_key
 from .tx import Tx
 
 DRAFTS = {
     "waystone": "https://github.com/BitcoinWaystone/bips/pull/2 at e656aaba",
     "wayscript": "https://github.com/BitcoinWaystone/bips/pull/1 at 4e627caf",
     "secp521r1": "https://github.com/BitcoinWaystone/bips/pull/3 at 32ad5511",
+    "shrincs": "https://github.com/SHRINCS/shrincs-bip at 996038b9 (BIP 363, bitcoin/bips #2407)",
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -614,6 +616,99 @@ def build() -> list:
             assert 1 + sum(len(ser_script(e)) for e in s.ins[n]["witness"]) == cost * k + left
             emit(f"budget_{name}_{tag}", s, n, None if left == 0 else "signature operation budget exceeded",
                  f"{k} checks at {cost} units each with a witness of {cost * k + left} bytes", None if left else msg)
+
+    # --- SHRINCS and its hybrids ----------------------------------------------------------------
+    sh = named_key("shrincs a")
+    k40 = b"\x40" + sh.pubkey
+
+    custom(k40, lambda m: sh.sign(m, 0), "shrincs_stateful_shortest", None, "548 bytes: a leaf at depth 1")
+    custom(k40, lambda m: sh.sign(m, 4), "shrincs_stateful_last_leaf", None,
+           "leaf index 0 at the bottom of an unbalanced tree of depth 4", 0x83)
+    wide = named_key("shrincs wide", BALANCED, 9)
+    custom(b"\x40" + wide.pubkey, lambda m: wide.sign(m, 300), "shrincs_stateful_two_byte_index", None,
+           "leaf 300 of a balanced tree of depth 9")
+    deep = named_key("shrincs deep", depth=40)
+    custom(b"\x40" + deep.pubkey, lambda m: deep.sign(m, 35), "shrincs_stateful_index_capped_at_four_bytes", None,
+           "a leaf at depth 36: the index field stays at 4 bytes")
+    custom(k40, lambda m: sh.sign(m, 0, skip_counters=1), "shrincs_stateful_later_counter", None,
+           "the second valid grinding counter: signers must not use it, but verifiers accept it")
+    custom(k40, lambda m: sh.sign(m, None), "shrincs_stateless", None, "5,777 bytes: the stateless path")
+
+    custom(k40, lambda m: sh.sign(m, 0, b""), "shrincs_stateful_empty_context", bad, "the context must be bitcoin0")
+    custom(k40, lambda m: sh.sign(m, None, b""), "shrincs_stateless_empty_context", bad, "the context must be bitcoin0")
+    custom(k40, lambda m: sh.sign(m, 0, digit_sum=239), "shrincs_stateful_counter_with_another_sum", bad,
+           "every hash is consistent, but the digits add up to 239 instead of 240")
+    for counter, name in ((1, "stateful"), (None, "stateless")):
+        custom(k40, lambda m, c=counter: sh.sign(m, c)[:-1] + bytes([sh.sign(m, c)[-1] ^ 1]),
+               f"shrincs_{name}_wrong_merkle_node", bad, "one bit of the last node of the Merkle path is flipped")
+    custom(k40, lambda m: sh.sign(m, 0) + bytes(16), "shrincs_stateful_extra_node", bad,
+           "one more 16-byte node than the leaf height allows")
+    custom(k40, lambda m: sh.sign(m, None) + b"\x00", "shrincs_stateless_trailing_byte", bad, "5,778 bytes")
+    custom(k40, lambda m: b"", "shrincs_empty_signature_body", bad, "the signature is only a hash type byte")
+    out = sh.out_of_range()
+    custom(b"\x40" + out.pubkey, lambda m: out.sign(m, 0), "shrincs_stateful_index_out_of_range", bad,
+           "leaf index 2 at depth 1: every hash is consistent, only the range check fails")
+    for name, swapped, counter in (
+        ("stateful_not_bound_to_stateless_root", sh.pk_seed + bytes(16) + sh.sf_root, 0),
+        ("stateless_not_bound_to_stateful_root", sh.pk_seed + sh.sl_root + bytes(16), None),
+    ):
+        custom(b"\x40" + swapped, lambda m, c=counter: sh.sign(m, c), f"shrincs_{name}", bad,
+               "the unused root in the public key is not the one that the signature commits to")
+
+    def chain_of(*signers):
+        """Component signatures in order, each one over TapCombine of what came before."""
+        def make(m):
+            body = b""
+            for signer in signers:
+                part = signer(m)
+                body, m = body + part, tagged_hash("TapCombine", m + part)
+            return body
+        return make
+
+    c1, c2 = (lambda m: sign(d, m)), (lambda m: sign521(q, m))
+    c40, c40s = (lambda m: sh.sign(m, 1)), (lambda m: sh.sign(m, None))
+    k41, k42, k43 = b"\x41" + px + sh.pubkey, b"\x42" + qx + sh.pubkey, b"\x43" + px + qx + sh.pubkey
+    custom(k41, chain_of(c1, c40), "hybrid_41", None, "secp256k1 and SHRINCS")
+    custom(k42, chain_of(c2, c40), "hybrid_42", None, "secp521r1 and SHRINCS")
+    custom(k43, chain_of(c1, c2, c40), "hybrid_43", None, "secp256k1, secp521r1 and SHRINCS")
+    custom(k43, chain_of(c1, c2, c40s), "hybrid_43_stateless", None,
+           "5,973 bytes: the largest signature that Wayscript defines")
+    custom(k41, lambda m: c1(m) + c40(m), "hybrid_41_shrincs_signs_the_sighash", bad,
+           "SHRINCS must sign TapCombine(sighash || first signature)")
+    custom(k43, lambda m: (lambda two: two + c40(tagged_hash("TapCombine", m + two[:64])))(chain_of(c1, c2)(m)),
+           "hybrid_43_shrincs_skips_the_second_component", bad, "SHRINCS commits to the first signature only")
+    custom(k41, chain_of(lambda m: sign(d + 1, m), c40), "hybrid_41_first_component_invalid", bad,
+           "only the secp256k1 signature is wrong; the SHRINCS one commits to it as it is")
+    custom(b"\x41" + sh.pubkey + px, chain_of(c40, c1), "hybrid_41_reversed", bad,
+           "keys, signatures and signing order are all SHRINCS first")
+
+    # A SHRINCS signature is a large element: it can be used by one check only.
+    twice = (W, b"\x76" + push(k40) + b"\xad" + push(k40) + b"\xac")
+    s = Spend()
+    n = s.add(p2mr_output_script(twice), [b"", twice[1], bytes([W])])
+    s.ins[n]["witness"][0] = sh.sign(tagged_hash("TapSighash", s.message(n, 1, twice, b"", k40)), 0) + b"\x01"
+    emit("shrincs_signature_duplicated", s, n, "large element read or copied", "OP_DUP on a 549-byte signature")
+
+    # Budget: SHRINCS costs its size. Many cheap checks use up the rest.
+    k = 1
+    while True:
+        script = push(k40) + b"\xad" + b"\x76" * (k - 1) + (push(pk) + b"\xad") * (k - 1) + checksig
+        size = 1 + 3 + 549 + 1 + 65 + len(ser_script(script)) + 2
+        if 548 + 50 * k - size >= 3:
+            break
+        k += 1
+    for tag, left in (("exact", 0), ("short_by_one", -1)):
+        annex = b"\x50" + bytes(548 + 50 * k - size + left - 2)
+        lf = (W, script)
+        s = Spend()
+        n = s.add(p2mr_output_script(lf), [b"", b"", script, bytes([W]), annex])
+        s.ins[n]["witness"][:2] = [
+            sign(d, tagged_hash("TapSighash", s.message(n, 1, lf, b"", pk))) + b"\x01",
+            sh.sign(tagged_hash("TapSighash", s.message(n, 1, lf, b"", k40)), 0) + b"\x01",
+        ]
+        assert 1 + sum(len(ser_script(e)) for e in s.ins[n]["witness"]) == 548 + 50 * k + left
+        emit(f"budget_shrincs_{tag}", s, n, None if left == 0 else "signature operation budget exceeded",
+             f"a 548-byte SHRINCS signature and {k} secp256k1 checks with a witness of {548 + 50 * k + left} bytes")
 
     # Threshold with OP_CHECKSIGADD.
     d2, px2 = key("b")

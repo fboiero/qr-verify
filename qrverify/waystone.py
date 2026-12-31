@@ -1,6 +1,6 @@
 """Executable specification of Waystone P2MR spends, with a Wayscript subset.
 
-Written from the text of three drafts published on 30 December 2026:
+Written from the text of three drafts published on 30 December 2026, and of BIP 363 (SHRINCS):
 
 - BIP Waystone, https://github.com/BitcoinWaystone/bips/pull/2 (e656aaba)
 - BIP Wayscript, https://github.com/BitcoinWaystone/bips/pull/1 (4e627caf)
@@ -8,10 +8,9 @@ Written from the text of three drafts published on 30 December 2026:
 
 The P2MR layer is complete: witness shape, annex, control block, Merkle root and undefined leaf
 versions. For leaf version 0xc2 it implements the signature message, the signature operation
-budget, the key type rules, the large-element rule and a subset of opcodes. secp256k1 and
-secp521r1 signatures and their hybrid are verified. A check that would need a SHRINCS
-verification raises Unsupported once every other rule has passed, and so does any opcode outside
-the subset, so a "valid" verdict is never a guess.
+budget, the key type rules, the large-element rule and a subset of opcodes. secp256k1,
+secp521r1 and SHRINCS signatures and their hybrids are verified. An opcode outside the subset
+raises Unsupported, so a "valid" verdict is never a guess.
 
 The drafts do not define error names. The ones here are descriptive and not normative.
 """
@@ -20,7 +19,7 @@ from __future__ import annotations
 
 from typing import List, Optional, Sequence
 
-from . import bip340, schnorr521
+from . import bip340, schnorr521, shrincs
 from .p2mr import (
     ANNEX_TAG,
     MAX_PATH_NODES,
@@ -148,11 +147,13 @@ class _Context:
         )
         m = tagged_hash("TapSighash", msg)
         for c in components:
-            if c == SHRINCS:
-                raise Unsupported("SHRINCS verification is not modelled")
+            size = SIG_SIZE.get(c, len(body))
             pk, key_data = key_data[: KEY_SIZE[c]], key_data[KEY_SIZE[c] :]
-            sig_c, body = body[: SIG_SIZE[c]], body[SIG_SIZE[c] :]
-            ok = bip340.verify(m, pk, sig_c) if c == SECP256K1 else schnorr521.verify(pk, m, sig_c)
+            sig_c, body = body[:size], body[size:]
+            if c == SHRINCS:
+                ok = shrincs.verify(pk, m, sig_c)
+            else:
+                ok = bip340.verify(m, pk, sig_c) if c == SECP256K1 else schnorr521.verify(pk, m, sig_c)
             if not ok:
                 raise ValidationError("invalid signature")
             m = tagged_hash("TapCombine", m + sig_c)
