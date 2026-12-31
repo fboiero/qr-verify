@@ -1,0 +1,36 @@
+{
+  "bip360_commit": "242abfcffd4c15bba17513ef707931063954bebb",
+  "spending_vectors": {
+    "inputs": 12,
+    "passed": 12,
+    "failures": []
+  },
+  "invalid_spend_vectors": {
+    "vectors": 11,
+    "passed": 11,
+    "failures": []
+  },
+  "construction_vectors": {
+    "leaves": 18,
+    "passed": 18,
+    "failures": []
+  },
+  "differential_vs_reference": {
+    "trees": 300,
+    "leaves": 16225,
+    "agree": 16225,
+    "disagree": [],
+    "reference_refused_trees": 0,
+    "reference_refusal_reasons": []
+  },
+  "witness_bit_flip_mutations": {
+    "mutations": 44232,
+    "rejected": 44232,
+    "accepted_as_consensus_allows": 0,
+    "accepted_unexpectedly": []
+  },
+  "control_block_boundaries": {
+    "cases": 133,
+    "failures": []
+  }
+}

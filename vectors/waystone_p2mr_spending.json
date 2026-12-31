@@ -1,5 +1,5 @@
 {
- "status": "Unofficial. Generator and validator by one author; the README lists runs by other implementations.",
+ "status": "Unofficial. Generator and validator by one author; docs/waystone.md lists runs by other implementations.",
  "drafts": {
   "waystone": "https://github.com/BitcoinWaystone/bips/pull/2 at e656aaba",
   "wayscript": "https://github.com/BitcoinWaystone/bips/pull/1 at 4e627caf",

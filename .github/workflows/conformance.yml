@@ -24,6 +24,6 @@ jobs:
       - name: Full conformance run
         run: python -m qrverify.conformance --trees 300
       - name: Waystone vectors
-        run: python -m qrverify.waystone_vectors vectors/waystone_p2mr_spending.json
+        run: python -m qrverify.waystone_vectors
       - name: QR-Audit example
         run: python -m qraudit examples/utxos.csv --revealed examples/revealed.txt

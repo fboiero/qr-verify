@@ -242,6 +242,7 @@ def push(b: bytes) -> bytes:
 # Vectors
 # ---------------------------------------------------------------------------------------------
 
+DEFAULT_PATH = Path(__file__).resolve().parent.parent / "vectors" / "waystone_p2mr_spending.json"
 W = 0xC2
 TRUE = b"\x01"
 
@@ -750,14 +751,12 @@ def main() -> int:
     a = ap.parse_args()
     if a.write:
         doc = {
-            "status": "Unofficial. Generator and validator by one author; the README lists runs by other implementations.",
+            "status": "Unofficial. Generator and validator by one author; docs/waystone.md lists runs by other implementations.",
             "drafts": DRAFTS,
             "vectors": build(),
         }
         a.write.write_text(json.dumps(doc, indent=1) + "\n")
-    path = a.path or a.write
-    if path is None:
-        ap.error("give a vector file or --write")
+    path = a.path or a.write or DEFAULT_PATH
     vectors = json.loads(path.read_text())["vectors"]
     failures = run(vectors)
     for f in failures:

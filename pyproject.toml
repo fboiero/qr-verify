@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qr-verify"
+version = "0.2.0"
+description = "Independent validation of Bitcoin's post-quantum proposals"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Fernando Boiero" }]
+urls = { Repository = "https://github.com/fboiero/qr-verify" }
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["qrverify", "qraudit"]

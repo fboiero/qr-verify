@@ -58,10 +58,10 @@ def test_sampled_witness_mutations_are_rejected():
                 p2mr.validate_input(tx, 0, prevouts)
 
 
-def test_finding_empty_leaf_script_valid_under_spec_but_refused_by_reference():
+def test_empty_leaf_script_is_valid_and_the_reference_builds_it():
     """BIP-360 Script Validation places no lower bound on the leaf script size, so an
     empty tapscript leaf commits to a valid output and is spendable with a truthy stack;
-    the reference implementation refuses to construct it ("script is required")."""
+    the reference implementation refused to construct it until bitcoin/bips #2387."""
     ref = conformance._load_ref()
     other = p2mr.tapleaf_hash(b"\x51", 0xC0)
     root = p2mr.tapbranch_hash(p2mr.tapleaf_hash(b"", 0xC0), other)
@@ -89,10 +89,8 @@ def test_finding_empty_leaf_script_valid_under_spec_but_refused_by_reference():
     tx = Tx.parse(raw)
     info = p2mr.validate_input(tx, 0, [(2000, spk)])
     assert info.script == b""
-    with pytest.raises(ValueError, match="script is required"):
-        ref.compute_merkle_root(
-            [{"script": "", "leafVersion": 0xC0}, {"script": "51", "leafVersion": 0xC0}]
-        )
+    tree = [{"script": "", "leafVersion": 0xC0}, {"script": "51", "leafVersion": 0xC0}]
+    assert ref.compute_merkle_root(tree) == root
 
 
 def test_future_leaf_version_succeeds_without_execution():
